@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Papot PC — Mode Fantôme (Meet / Zoom / Teams au casque)</title>
+  <style>
+    :root {
+      --bg: #0d0f14;
+      --card: #181c26;
+      --accent: #1e88e5;
+      --teal: #00897b;
+      --danger: #d32f2f;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 32px 20px; max-width: 900px; margin-inline: auto; }
+    h1 { margin: 0 0 6px; font-size: 28px; display: flex; align-items: center; gap: 10px; }
+    .sub { color: var(--muted); font-size: 14px; margin-bottom: 24px; }
+    .card { background: var(--card); border-radius: 14px; padding: 22px; margin-bottom: 20px; border: 1px solid #262c3a; }
+    label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; font-weight: 600; }
+    input, select { width: 100%; background: #0f131a; border: 1px solid #2d3548; color: #fff; padding: 11px 14px; border-radius: 8px; margin-bottom: 14px; font-size: 14px; }
+    .btn-row { display: flex; gap: 12px; flex-wrap: wrap; }
+    button { border: none; border-radius: 10px; padding: 14px 20px; font-size: 15px; font-weight: 600; cursor: pointer; color: #fff; transition: opacity 0.15s; }
+    button:hover { opacity: 0.92; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-start { background: var(--teal); flex: 1; }
+    .btn-stop { background: var(--danger); flex: 1; }
+    .btn-secondary { background: #2d3548; }
+    .status { margin-top: 14px; font-size: 14px; color: #64b5f6; font-weight: 500; }
+    .badge { display: inline-block; background: #1e293b; color: #38bdf8; font-size: 12px; padding: 4px 10px; border-radius: 999px; }
+    pre { white-space: pre-wrap; word-wrap: break-word; background: #0f131a; padding: 18px; border-radius: 10px; border: 1px solid #283042; line-height: 1.55; font-size: 14px; }
+    .steps { font-size: 13px; color: var(--muted); line-height: 1.6; margin: 0; padding-left: 18px; }
+  </style>
+</head>
+<body>
+  <h1>👻 Papot PC <span class="badge">Mode Fantôme • 0 Bot Visible</span></h1>
+  <div class="sub">Capte Google Meet, Zoom ou Microsoft Teams sur votre ordinateur <b>même avec un casque</b>, sans demander d'autorisation à l'hôte.</div>
+
+  <div class="card">
+    <label>Clé API Gemini (sauvegardée uniquement dans votre navigateur)</label>
+    <input type="password" id="geminiKey" placeholder="AIzaSy..." />
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+      <div>
+        <label>Optionnel : Token Bot Telegram (synchro mobile)</label>
+        <input type="password" id="tgToken" placeholder="123456:ABC-DEF..." />
+      </div>
+      <div>
+        <label>Optionnel : Chat ID Telegram</label>
+        <input type="text" id="tgChatId" placeholder="123456789" />
+      </div>
+    </div>
+    <button class="btn-secondary" onclick="saveConfig()">💾 Enregistrer mes clés localement</button>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0;">1. Démarrer la capture invisible</h3>
+    <ol class="steps">
+      <li>Ouvrez votre réunion <b>Google Meet, Zoom ou Microsoft Teams</b> (onglet Chrome/Edge ou application bureau).</li>
+      <li>Cliquez sur <b>Démarrer Papot Fantôme</b> ci-dessous.</li>
+      <li>Dans la fenêtre Chrome/Edge qui s'ouvre, sélectionnez l'onglet de la visio (ou <i>Écran entier</i> pour Zoom/Teams Desktop) et <b>cochez impérativement « Partager aussi l'audio de l'onglet / l'audio du système »</b>.</li>
+    </ol>
+    <div class="btn-row" style="margin-top:16px;">
+      <button id="btnStart" class="btn-start" onclick="startGhostCapture()">🎙️ Démarrer Papot Fantôme (Audio Visio + Mon Casque)</button>
+      <button id="btnStop" class="btn-stop" onclick="stopGhostCapture()" disabled>⏹️ Arrêter & Générer le Compte-Rendu IA</button>
+    </div>
+    <div id="statusText" class="status">Prêt à enregistrer discrètement.</div>
+  </div>
+
+  <div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+      <h3 style="margin:0;">2. Compte-rendu structuré Papot</h3>
+      <button class="btn-secondary" onclick="copyReport()" style="padding:8px 14px; font-size:13px;">📋 Copier la note</button>
+    </div>
+    <pre id="reportOutput">Votre synthèse exécutive, les tâches et la transcription apparaîtront ici dès la fin de la réunion.</pre>
+  </div>
+
+  <script>
+    let mediaRecorder = null;
+    let recordedChunks = [];
+    let audioCtx = null;
+    let displayStream = null;
+    let micStream = null;
+
+    window.onload = () => {
+      document.getElementById('geminiKey').value = localStorage.getItem('papot_gemini_key') || '';
+      document.getElementById('tgToken').value = localStorage.getItem('papot_tg_token') || '';
+      document.getElementById('tgChatId').value = localStorage.getItem('papot_tg_chat') || '';
+    };
+
+    function saveConfig() {
+      localStorage.setItem('papot_gemini_key', document.getElementById('geminiKey').value.trim());
+      localStorage.setItem('papot_tg_token', document.getElementById('tgToken').value.trim());
+      localStorage.setItem('papot_tg_chat', document.getElementById('tgChatId').value.trim());
+      setStatus('✅ Clés sauvegardées dans ce navigateur.');
+    }
+
+    function setStatus(msg) {
+      document.getElementById('statusText').textContent = msg;
+    }
+
+    async function startGhostCapture() {
+      const apiKey = document.getElementById('geminiKey').value.trim();
+      if (!apiKey) {
+        alert("Renseignez d'abord votre clé API Gemini en haut de la page.");
+        return;
+      }
+      try {
+        // 1. Capture le son de l'onglet Meet/Teams/Zoom ou du système
+        displayStream = await navigator.mediaDevices.getDisplayMedia({
+          video: true,
+          audio: { echoCancellation: false, noiseSuppression: false, sampleRate: 16000 }
+        });
+
+        if (displayStream.getAudioTracks().length === 0) {
+          displayStream.getTracks().forEach(t => t.stop());
+          alert("⚠️ Aucun audio détecté ! Pensez bien à cocher la case « Partager aussi l'audio de l'onglet / du système » en bas de la fenêtre.");
+          return;
+        }
+
+        // 2. Capture votre propre voix dans le micro du casque
+        micStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true }
+        });
+
+        // 3. Mixe la voix des participants + votre micro casque dans un seul flux audio léger
+        audioCtx = new AudioContext();
+        const dest = audioCtx.createMediaStreamDestination();
+        audioCtx.createMediaStreamSource(displayStream).connect(dest);
+        audioCtx.createMediaStreamSource(micStream).connect(dest);
+
+        recordedChunks = [];
+        mediaRecorder = new MediaRecorder(dest.stream, { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 48000 });
+        mediaRecorder.ondataavailable = e => { if (e.data.size > 0) recordedChunks.push(e.data); };
+        mediaRecorder.onstop = processMeetingAudio;
+
+        mediaRecorder.start(1000);
+        document.getElementById('btnStart').disabled = true;
+        document.getElementById('btnStop').disabled = false;
+        setStatus('🔴 Enregistrement Fantôme en cours (Voix des participants + Votre casque)...');
+
+        displayStream.getVideoTracks()[0].onended = () => {
+          if (mediaRecorder && mediaRecorder.state !== 'inactive') stopGhostCapture();
+        };
+      } catch (err) {
+        setStatus('❌ Capture annulée : ' + err.message);
+      }
+    }
+
+    function stopGhostCapture() {
+      document.getElementById('btnStop').disabled = true;
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+      if (displayStream) displayStream.getTracks().forEach(t => t.stop());
+      if (micStream) micStream.getTracks().forEach(t => t.stop());
+      if (audioCtx) audioCtx.close();
+      setStatus('⏳ Réunion terminée. Transcription et analyse IA Gemini en cours...');
+    }
+
+    async function processMeetingAudio() {
+      document.getElementById('btnStart').disabled = false;
+      const blob = new Blob(recordedChunks, { type: 'audio/webm' });
+      const base64Audio = await blobToBase64(blob);
+      const apiKey = document.getElementById('geminiKey').value.trim();
+
+      const prompt = `Tu es Papot, assistant expert de réunions (Meet / Zoom / Microsoft Teams).
+Analyse cet enregistrement de visioconférence en français et produis un compte-rendu complet :
+1. 📌 TITRE DE LA RÉUNION & RÉSUMÉ EXÉCUTIF (4 lignes max)
+2. 💡 DÉCISIONS & POINTS CLÉS (structurés par sujet)
+3. ✅ PLAN D'ACTION / TÂCHES À SUIVRE (Qui fait quoi + échéances mentionnées)
+4. 💬 TRANSCRIPTION DÉTAILLÉE AVEC INTERLOCUTEURS.`;
+
+      try {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{
+              parts: [
+                { text: prompt },
+                { inline_data: { mime_type: 'audio/webm', data: base64Audio } }
+              ]
+            }]
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(JSON.stringify(data));
+        const text = data.candidates[0].content.parts[0].text;
+        document.getElementById('reportOutput').textContent = text;
+        setStatus('✅ Compte-rendu généré avec succès !');
+
+        // Envoi optionnel vers Telegram pour retrouver la note sur le S25
+        const tgToken = document.getElementById('tgToken').value.trim();
+        const tgChat = document.getElementById('tgChatId').value.trim();
+        if (tgToken && tgChat) {
+          await fetch(`https://api.telegram.org/bot${tgToken}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ chat_id: tgChat, text: `👻 Compte-rendu Visio Papot PC
+
+${text}`.slice(0, 4000) })
+          });
+        }
+      } catch (e) {
+        setStatus('❌ Erreur IA : ' + e.message);
+      }
+    }
+
+    function blobToBase64(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(reader.result.split(',')[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    function copyReport() {
+      navigator.clipboard.writeText(document.getElementById('reportOutput').textContent);
+      setStatus('📋 Compte-rendu copié dans le presse-papiers !');
+    }
+  </script>
+</body>
+</html>
